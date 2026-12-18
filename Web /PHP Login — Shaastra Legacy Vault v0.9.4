@@ -1,0 +1,16 @@
+I opened http://34.100.195.217:8084 expecting the usual login page, and got exactly that — dark theme, terminal green text, one password field. The footer said:
+SYSTEM STATUS: ONLINE | ENCRYPTION: MD5 (DEPRECATED)
+There was also an HTML comment from the dev saying the hash was "currently set to figure it out" and that they'd move to bcrypt later. That comment alone made me suspicious. Why would a login page tell me what hashing algorithm it uses?
+I tried the usual garbage first — admin, password, 123456, shaastra. All of them just gave me Access Denied! Incorrect password. Nothing interesting.
+Then I stopped guessing and started poking at the input itself. The form field was named password, so I sent it as an array instead of a string:
+curl -s -X POST -d "password[]=x" http://34.100.195.217:8084/
+The app crashed and dumped a PHP fatal error:
+md5(): Argument #1 ($string) must be of type string, array given
+in /var/www/html/index.php:14
+That was the turning point. It confirmed the code was calling md5() directly on whatever I submitted. Combined with the MD5 banner, I started thinking about PHP loose comparison. If the code uses == instead of ===, then hashes that look like 0e... get treated as the number zero. Two different 0e... hashes will compare equal.
+I remembered the classic magic hash passwords. 240610708 is one of them:
+echo -n "240610708" | md5sum
+# 0e462097431906509019562988736854
+0e followed by only digits. That's the whole trick.
+So I put 240610708 into the password box, hit UNLOCK VAULT, and instead of the red error I got a green success message with the flag:
+Shaastra{w0w_u_g03_y03r_a45w3r}
