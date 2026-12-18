@@ -1,0 +1,34 @@
+So the challenge hands you an IP and port and tells you there's an internal API with employee badges and a manager-only secret. Cool. I open http://34.100.195.217:8083 and get a very shiny corporate landing page. Fancy fonts, "Infrastructure Beyond Limits", the works. No login form, no scripts, every nav link is just #. I honestly thought I was on a decoy page at first.
+First thing I did was poke around for normal stuff. /api, /login, /admin, /dashboard, robots.txt, you name it. Everything came back as Flask's default 404. The Server header said Werkzeug/2.2.3 Python/3.10.22, so I knew it was a Flask app, and the session cookie was another hint. I even threw a wordlist at it for a bit, but the server started timing out and I wasn't getting anything, so I killed that and went back to thinking.
+Then I tried /graphql almost randomly. Got back:
+{"errors":[{"message":"Must provide query string."}]}
+Okay, there we go. The "shiny internal API" is GraphQL.
+I ran an introspection query to dump the schema. The query fields were:
+- me
+- companySecret
+- debugSqlQuery
+- internalLogViewer
+- adminPanelConfig
+- serverTime
+- listActiveSessions
+- systemVersion
+And the mutations were updateMetadata, promoteToManager, resetPassword, uploadAvatar, legacyLogin.
+companySecret says "Requires MANAGER role", obviously. me told me I was guest_employee with role EMPLOYEE and metadata {"theme": "light", "notifications": true}.
+I tried the obvious cheat codes first. promoteToManager gave me:
+Unauthorized: You must be a Manager or in Debug Mode.
+Tried debugSqlQuery, got Error: SQL Execution disabled by policy #9021. Tried legacyLogin, got Legacy Login Deprecated. internalLogViewer just printed fake health check lines no matter what file/date I gave it. adminPanelConfig wanted a valid token. Dead ends, mostly.
+Then I looked at updateMetadata. It takes a metadataJson string. I sent {"role":"MANAGER"} hoping the parser was lazy, and instead got a very helpful error:
+Invalid Config Key: 'role'. Allowed keys are: ['theme', 'notifications', 'debug_mode']
+debug_mode. And the promoteToManager error literally said "Manager or in Debug Mode." That's not even a subtle hint, that's the whole solution sitting in two error messages.
+So I set it:
+mutation($m:String!) {
+  updateMetadata(metadataJson: $m) { ok }
+}
+with variable:
+{ "m": "{\"debug_mode\": true}" }
+Then I called promoteToManager again, and this time it worked:
+{ "data": { "promoteToManager": { "newRole": "MANAGER" } } }
+Finally:
+{ me companySecret }
+and out came:
+Shaastra{Wh1ch_D3v_L3ft_D3bug_M0d3_F1r3_H1m}
