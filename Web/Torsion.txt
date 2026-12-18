@@ -1,0 +1,19 @@
+I went into this one expecting a normal Befunge flag checker, which was a mistake. The grid is 80x25 and it wraps, so I started by dumping the source with column numbers and tracing the interpreter from the start.
+First part was easy enough. The code reads 32 characters with ~ and stores them in row 1, columns 1–32. Then it falls into a loop from rows 9–13 that runs 128 times. The loop counter is in g[4][1], the current slot is g[4][6], and each pass rewrites one cell of that 32-byte buffer.
+The annoying part was that the loop is self-modifying. There are two cells it patches every iteration:
+- g[10][8] becomes a digit 1–9, used as a multiplier on the next pass.
+- g[11][4] becomes + or -, used to add or subtract a neighbor product.
+So the update isn’t just a static formula. I had to trace a couple of iterations by hand with distinct input bytes to see what was actually happening.
+After untangling the stack stuff, each pass does roughly:
+i = n % 32
+R2 = (7 * R2 + lookup_from_grid) % 251
+B[i] = (d * B[i] + s * B[i-1] * B[i+1] + R2) % 251
+where B is the 32-byte buffer. The lookup_from_grid part tripped me up. I first thought it was a constant 118, because the first pass reads the v at row 9 col 58. That held for one iteration and then broke. The real coordinate is computed from R2, and it reads from rows 6, 7, or 9 depending on R2 % 3. That’s the “torsion” bit I guess.
+The verifier is the loop in rows 16–19. For each of the 32 positions it computes a target from the two data rows:
+target[i] = (row2[i] - 65) * 16 + (row3[i] - 65)
+and compares it against the final buffer. It also tracks mismatches, and the ~ at the end must return EOF, otherwise you get Nope.
+Clearly I wasn’t going to brute force that. But since every update only touches one cell and uses its two neighbors, you can reverse the loop step by step. At reverse step n, all cells except i are already at their state after the forward pass, so I know the neighbors and R2. The multiplier and sign for step n come from the previous cell’s final value, which is still sitting there in the reverse state. Then:
+B_old[i] = (B[i] - s * left * right - R2) * inv(d) mod 251
+Run that backwards from 127 down to 0 and the buffer pops out as:
+Shaastra{s3lf_r3wr1t1ng_0pc0d3s}
+
