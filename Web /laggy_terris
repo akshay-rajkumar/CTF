@@ -1,0 +1,18 @@
+I started with the source tarball before touching the live service. It turned out to be a small Rust project: a pure rules engine plus an Axum server. The server issues a token on /api/start and derives the game seed from an HMAC of the token body, so the seed itself is never exposed. /api/play replays your submitted windows from scratch, enforces a 2-second-per-window timing rule, caps you at 15 windows, and gives 64 action characters per window.
+The goal is 50 lines. Garbage gets added every second window: a bottom row with one hole, taken from the same RNG stream.
+The thing that makes it solvable is in the /api/start response. It sends back a scores array of four numbers and an opening deal of 42 pieces. In engine/src/lib.rs, those scores are the first four raw outputs of the game's xorshift128+ generator, right-shifted by 12:
+let scores: Vec<u64> = (0..LEAKED_SCORES).map(|_| rng.next() >> 12).collect();
+So we get the top 52 bits of four consecutive outputs. That's 208 known bits against a 128-bit generator state. I threw it at Z3 with the xorshift128+ update encoded as 64-bit bitvectors and one constraint per leaked score.
+The first attempt came back unsat, which was annoying. The bug was mine: in Z3, >> on a bitvector is an arithmetic shift, while Rust's >> on u64 is logical. Switching to LShR fixed it, and recovery took roughly half a second to two seconds depending on the token.
+Once I had the state, I verified it by advancing the RNG through the four score draws and then generating six shuffled bags. The resulting 42-character deal matched the one from /api/start exactly. From there I could predict the entire future piece stream, which is important because the opening deal alone can't get you to 50 lines and the queue pulls new bags from the same RNG as it empties. The garbage holes also come from that RNG through below(10), so the planner needed to simulate the real game state, including when bags are generated relative to garbage rows.
+For planning, I ported the engine rules to Python and wrote a BFS from the current piece over L, R, X, Z to enumerate reachable placements, then appended H for a hard drop. First try was a Dellacherie-style greedy evaluator. It was terrible, topping out around 7 lines. When I dumped a window's actions I saw why: it used 63 of the 64 allowed actions, so the last piece had only H available. That dropped it straight down at spawn and punched about twenty holes into the board in one move.
+Two changes fixed it. I switched to a much simpler evaluation:
+score = 10 * lines_cleared
+        - 0.51 * aggregate_height
+        - 0.36 * holes
+        - 0.18 * bumpiness
+and stopped filling each window all the way to 64 actions. Leaving 6 to 16 actions unused was fine; there was plenty of capacity because the solver was finishing in around 8 to 10 windows anyway. That also avoids being forced into a garbage placement near the action cap.
+On the live run, the recovered state passed the deal check, the planner reached 50 lines, and then I waited until about 30.5 seconds after requesting the token. The server requires elapsed + 500 >= windows * 2000 and expires the token after 45 seconds, so submitting everything at around 30.5 seconds works even for a 15-window replay.
+The final submission was nine window strings, but it hit 50 lines partway through the ninth one, so the server reported windows: 8 and status: "won".
+Flag:
+Shaastra{n3v3r_g0nn4_g1v3_y0u_4n_I_p13c3}
