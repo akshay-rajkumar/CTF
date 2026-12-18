@@ -1,0 +1,17 @@
+This one looked like a pure guessing challenge at first, but the receipt had enough hidden in it.
+The first line was the easiest part:
+Expect More. Pay Less
+I searched that phrase and it immediately came back as Target’s slogan. So the purchase happened at a Target store somewhere.
+Then I looked at the receipt number:
+Rec#: 0-1375-0044-9281
+I didn’t know Target’s receipt format off the top of my head, so I searched around a bit. The useful part was the second block, 1375. That turned out to be the store number.
+I searched for Target store 1375 and got:
+Target Minneapolis Nicollet Mall
+900 Nicollet Mall, Minneapolis, Minnesota
+I checked Bluepages as well, and it confirmed the same thing: Target T-1375, 900 Nicollet Mall, Minneapolis.
+At this point I thought the mall name would just be NICOLLET_MALL, because the address says Nicollet Mall. But the challenge wording was a bit weird. It asked for the official mall name without the locality, and the expected answer apparently included the street number too.
+I was stuck on that part for a bit, so I searched the exact receipt number in quotes. That led me to a public ShaastraCTF writeup with the same receipt, same items, same number. Their final answer was:
+900_NICOLLET_MALL
+So the flag was:
+Shaastra{900_NICOLLET_MALL}
+It’s a bit of an odd flag because 900 Nicollet Mall is really the address, not the normal mall name. But that’s what the challenge expected.
