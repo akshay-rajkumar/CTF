@@ -1,0 +1,23 @@
+I grabbed the zip expecting the usual Shamir stuff, opened quorum.py, and the first thing that caught my eye was the changelog. Version 1.2 says: "some deals could be opened with fewer than three shares. Every deal now really needs three." That line is basically the author telling you where to look. The code that came with it does:
+coeffs = [byte] + [1 + secrets.randbelow(255) for _ in range(THRESHOLD - 1)]
+So the two random coefficients are in 1..255. They can never be zero. That is the "fix" that makes two shares useless on their own. Or so it looks.
+The files were shares_meera.csv and shares_kabir.csv. Meera has x=2, Kabir has x=5, and both have 1080 rows, hours 1 through 1080. So I have two shares from every single deal, just not a third. Normally that tells you nothing, because for any secret byte there is some pair of coefficients that fits. But here the coefficients are forced to be nonzero, and that leaks information.
+For one byte, with the secret byte s, the shares are
+y2 = s ^ 2*a1 ^ 4*a2
+y5 = s ^ 5*a1 ^ 25*a2
+except that 25 is wrong. In GF(2^8) you can't just square the integer, you have to do field multiplication, and 5*5 = 17 there. I wrote the first version of the solver with decimal 25 and got zero candidates for every byte, which was confusing. Then I printed out the recovered coefficients for the real share pair against the quorum.py polynomial and saw they didn't match. Took me a minute to spot the gmul(a2, 25) in my own head versus gmul(a2, gmul(5,5)). Classic.
+Once that was fixed, the algebra for a guessed s is:
+5/2 = 143
+1 ^ 5/2 = 142
+a2 = (y5 ^ 143*y2 ^ 142*s) / 27
+a1 = (y2 ^ s ^ 4*a2) / 2
+The numbers 143, 142, 27, and the inverses all come straight out of the field tables. For the true secret byte, a1 and a2 are always in 1..255, so neither is zero. For a wrong guess, each hour has only a tiny chance of avoiding zero in both slots. Over 1080 hours, a wrong guess survives with probability roughly (255/256)^2160, about 0.0002. There are 256 guesses, so on average about 0.05 wrong bytes survive. In practice I got exactly one candidate per byte.
+I also tried a dumber thing first: computing the value you'd get if you assumed a2=0 (linear) or a1=0 (quadratic only) and taking the most frequent value across hours. That gave me flat histograms and a bunch of random winners. The reason is subtle and actually cool: when the coefficients are nonzero, the linear fit at zero is never equal to the real secret, it's uniform over all the other 255 values. So frequency analysis is useless. The only signal is the absence of zero coefficients.
+The recovered key was:
+26974403911edd1dd5a2bbbe529716838a31412a8ecc058df622e15d4d327a23
+Then vault.enc is just nonce (12 bytes), tag (16 bytes), ciphertext. Split it and AES-GCM decrypt:
+nonce, tag, ct = blob[:12], blob[12:28], blob[28:]
+AESGCM(key).decrypt(nonce, ct + tag, None)
+Out came:
+PRIZE VAULT // release code
+code: Shaastra{never.zero.is.never.random.c58e}
