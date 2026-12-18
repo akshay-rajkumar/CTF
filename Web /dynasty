@@ -1,0 +1,39 @@
+I went in expecting something quick, and it was, but it had one of those little "why is nothing happening" moments that makes you stare at the screen for a bit.
+The challenge text was pretty literal once I saw the binary: a gatekeeper that "echoes back who you claim to be, asks for one more word." No source, just a binary and nc 34.100.195.217 5000.
+I downloaded DYnasty, ran file on it and got the usual: 64-bit ELF, PIE, not stripped. Tried running it for the first time and got permission denied, because of course it didn't have the execute bit. chmod +x and we're off.
+I didn't have checksec or pwntools installed on this machine, so it was back to nm, strings, and objdump.
+strings basically gave away the ending:
+cat D_A_flag.txt
+Enter input: 
+Enter input again: 
+And nm showed three user functions: main, vuln(), and pf(). Main only calls vuln. pf is never called, and it runs that cat D_A_flag.txt command. So the obvious end goal: get code execution into pf.
+Disassembly of vuln was small enough to read over coffee:
+void vuln() {
+    char buf[64];
+    printf("Enter input: ");
+    scanf("%s", buf);
+    printf(buf);          // there it is
+    putchar('\n');
+    printf("Enter input again: ");
+    scanf("%s", buf);     // and there it is again
+}
+So the first input gets printed straight back as a format string, and the second input is another unchecked %s into the same 64-byte stack buffer. Format string leak plus a plain old stack overflow.
+I made a dummy D_A_flag.txt locally first. Piped some %p specifiers into it, ran it, and got... nothing. Segfault, no output. Turns out my giant format string had already overflowed the buffer and smashed the return address, and because stdout was a pipe, the buffered printf output was lost when it crashed. Running it under stdbuf -o0 made everything visible.
+Then I dumped a stack of %p values. The first five slots were register arguments, then slot 6 was literally the start of my own buffer (I could see 0x70243125..., which is my %1$p text). Slot 14 was a stack pointer, and slot 15 was a code address ending in ...220c. The call vuln in main is at 0x1207, so the next instruction is 0x120c. Subtract that from the leak and you get the PIE base.
+The offset to the saved return address is easy: buffer is 64 bytes, plus 8 for saved rbp, so 72 bytes of padding, then the address of pf.
+I tried it locally and... nothing again. Leak was fine, payload was sent, process just died silently. The math was right, so I went back to the disassembly of pf:
+1169: push rbp
+116a: mov  rbp, rsp
+116d: lea  rax, [rip+0xe90]   ; "cat D_A_flag.txt"
+1174: mov  rdi, rax
+1177: call system@plt
+117c: nop
+117d: pop  rbp
+117e: ret
+Classic stack alignment. By returning straight to pf instead of going through a call, the stack was off by 8 bytes. pf does its own push rbp and then calls system, and glibc's system eventually hits an aligned SSE move and dies. The fix was to jump to pf+4 at 0x116d, skipping the push rbp, so call system happens with the stack properly aligned.
+Ran that locally with dummy flag and got Shaastra{LOCAL_TEST_FLAG}.
+For remote I wrote a raw Python socket script, since pwntools wasn't there anyway. Two practical annoyances:
+scanf("%s") stops at whitespace, so if the address bytes happen to include a space or newline, the payload gets cut short. I check the bytes and reconnect if needed. New connection means new PIE base.
+The remote was flaky for me. A few connections didn't even send back the leak before closing, and one leaked fine and then gave no output. A retry loop took care of it, seventh connection was the charm.
+Flag popped out:
+Shaastra{th3_n0rth_r3m3mb3rs_3v3ry_r3turn_4ddr3ss}
